@@ -1,0 +1,91 @@
+name: pokemon-team-builder
+
+services:
+  gateway:
+    image: pokemon-team-builder-gateway:dev
+    build: ../../gateway
+    ports:
+      - "8080:80"
+    environment:
+      POKEMON_UPSTREAM: pokemon-service:8001
+      TEAM_UPSTREAM: team-service:8002
+    depends_on:
+      pokemon-service:
+        condition: service_healthy
+      team-service:
+        condition: service_healthy
+    networks:
+      - gateway
+      - internal
+
+  pokemon-service:
+    image: pokemon-team-builder-pokemon-service:dev
+    build: ../../pokemon-service
+    environment:
+      UVICORN_ROOT_PATH: /pokemon
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from urllib.request import urlopen
+
+          urlopen("http://127.0.0.1:8001/health/ready", timeout=2).close()
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+
+  team-service:
+    image: pokemon-team-builder-team-service:dev
+    build: ../../team-service
+    environment:
+      UVICORN_ROOT_PATH: /teams
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-pokemon_team_builder}
+      POSTGRES_USER: ${POSTGRES_USER:-team_builder}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from urllib.request import urlopen
+
+          urlopen("http://127.0.0.1:8002/health/ready", timeout=2).close()
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pokemon_team_builder}
+      POSTGRES_USER: ${POSTGRES_USER:-team_builder}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+
+networks:
+  gateway:
+  internal:
+    internal: true
+
+volumes:
+  postgres-data:

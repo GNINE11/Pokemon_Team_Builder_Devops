@@ -226,5 +226,9 @@ jobs:
       - name: Collect Kubernetes diagnostics on failure
         if: failure()
         run: |
-          kubectl get all,pvc -n pokemon-team-builder
+          kubectl get all,pvc,endpoints -n pokemon-team-builder
           kubectl get events -n pokemon-team-builder --sort-by=.lastTimestamp
+          echo "=== gateway logs ==="
+          kubectl logs deployment/gateway -n pokemon-team-builder --tail=50 || true
+          echo "=== team-service logs ==="
+          kubectl logs deployment/team-service -n pokemon-team-builder --tail=50 || true

@@ -56,10 +56,11 @@ kubectl rollout status statefulset/postgres -n "${NAMESPACE}" --timeout=180s
 
 apply_manifest_with_image "${K8S_DIR}/pokemon-service.yaml"
 apply_manifest_with_image "${K8S_DIR}/team-service.yaml"
-apply_manifest_with_image "${K8S_DIR}/gateway.yaml"
 
 kubectl rollout status deployment/pokemon-service -n "${NAMESPACE}" --timeout=180s
 kubectl rollout status deployment/team-service -n "${NAMESPACE}" --timeout=180s
+
+apply_manifest_with_image "${K8S_DIR}/gateway.yaml"
 kubectl rollout status deployment/gateway -n "${NAMESPACE}" --timeout=180s
 
 echo "Deploy Kubernetes concluído com sucesso!"

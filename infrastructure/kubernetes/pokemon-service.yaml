@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pokemon-service
+  namespace: pokemon-team-builder
+  labels:
+    app: pokemon-service
+    app.kubernetes.io/name: pokemon-service
+    app.kubernetes.io/part-of: pokemon-team-builder
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: pokemon-service
+  template:
+    metadata:
+      labels:
+        app: pokemon-service
+        app.kubernetes.io/name: pokemon-service
+        app.kubernetes.io/part-of: pokemon-team-builder
+    spec:
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: pokemon-service
+          image: ghcr.io/USUARIO/pokemon-service:IMAGE_TAG
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8001
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pokemon-service
+  namespace: pokemon-team-builder
+  labels:
+    app: pokemon-service
+    app.kubernetes.io/name: pokemon-service
+    app.kubernetes.io/part-of: pokemon-team-builder
+spec:
+  type: ClusterIP
+  selector:
+    app: pokemon-service
+  ports:
+    - name: http
+      port: 8001
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: pokemon-team-builder
+  labels:
+    app.kubernetes.io/part-of: pokemon-team-builder
+data:
+  POKEAPI_BASE_URL: "https://pokeapi.co/api/v2"
+  CACHE_TTL_SECONDS: "21600"
+  POKEMON_SERVICE_URL: "http://pokemon-service:8001"
+  DATABASE_HOST: "postgres"
+  DATABASE_PORT: "5432"
+  POSTGRES_DB: "teams"
+  POSTGRES_USER: "team_app"
+  POKEMON_UPSTREAM: "pokemon-service:8001"
+  TEAM_UPSTREAM: "team-service:8002"
+  LOG_LEVEL: "INFO"

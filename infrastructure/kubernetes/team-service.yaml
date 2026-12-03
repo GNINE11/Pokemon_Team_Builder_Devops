@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: team-service
+  namespace: pokemon-team-builder
   labels:
     app: team-service
     app.kubernetes.io/name: team-service
@@ -32,14 +33,11 @@ spec:
             - name: http
               containerPort: 8002
               protocol: TCP
-          # ConfigMap esperado: DATABASE_HOST, DATABASE_PORT, POSTGRES_DB,
-          #                     POKEMON_SERVICE_URL, UVICORN_ROOT_PATH, LOG_LEVEL
-          # Secret esperado:    POSTGRES_USER, POSTGRES_PASSWORD
           envFrom:
             - configMapRef:
-                name: team-service-config
+                name: app-config
             - secretRef:
-                name: team-service-secret
+                name: app-secret
           resources:
             requests:
               cpu: 100m
@@ -79,6 +77,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: team-service
+  namespace: pokemon-team-builder
   labels:
     app: team-service
     app.kubernetes.io/name: team-service

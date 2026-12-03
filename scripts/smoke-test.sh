@@ -41,8 +41,14 @@ assert_status() {
 
 echo "Executando smoke test em ${BASE_URL}..."
 
-# a) GET /health -> 200
-STATUS="$(request "GET" "/health")"
+# a) GET /health -> 200 (com retentativas breves para propagação de NodePort/proxy)
+STATUS="000"
+for _ in $(seq 1 15); do
+    if STATUS="$(request "GET" "/health" 2>/dev/null)" && [ "${STATUS}" = "200" ]; then
+        break
+    fi
+    sleep 2
+done
 assert_status "GET /health" "200" "${STATUS}"
 
 # b) GET /api/pokemon/charizard -> 200 (name == "charizard")

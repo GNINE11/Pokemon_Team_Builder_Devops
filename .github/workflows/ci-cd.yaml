@@ -221,7 +221,7 @@ jobs:
         run: ./scripts/deploy-k8s.sh
 
       - name: Run end-to-end smoke test
-        run: ./scripts/smoke-test.sh http://localhost:8080
+        run: ./scripts/smoke-test.sh http://127.0.0.1:8080
 
       - name: Collect Kubernetes diagnostics on failure
         if: failure()

@@ -1,8 +1,23 @@
-# Informe a senha via variável no deploy, sem credenciais hardcoded:
-#   NOMAD_VAR_postgres_password="<senha>" nomad job run infrastructure/nomad/team-service.nomad.hcl
+variable "image_prefix" {
+  type        = string
+  default     = "pokemon-team-builder"
+  description = "Prefixo/registry da imagem Docker (ex.: pokemon-team-builder ou ghcr.io/<owner>)."
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Tag imutável da imagem Docker (nunca usar latest)."
+}
+
 variable "postgres_password" {
   type        = string
-  description = "Senha do PostgreSQL injetada no deploy (sem valor padrão hardcoded)."
+  description = "Senha do PostgreSQL injetada no deploy via NOMAD_VAR_postgres_password (sem valor padrão hardcoded)."
+}
+
+variable "postgres_port" {
+  type        = number
+  default     = 5432
+  description = "Porta no host onde o PostgreSQL do Nomad está acessível."
 }
 
 job "team-service" {
@@ -24,7 +39,7 @@ job "team-service" {
       attempts = 3
       interval = "5m"
       delay    = "15s"
-      mode     = "fail"
+      mode     = "delay"
     }
 
     service {
@@ -45,7 +60,7 @@ job "team-service" {
       driver = "docker"
 
       config {
-        image        = "ghcr.io/USUARIO/team-service:IMAGE_TAG"
+        image        = "${var.image_prefix}/team-service:${var.image_tag}"
         network_mode = "host"
         ports        = ["http"]
       }
@@ -53,10 +68,11 @@ job "team-service" {
       env {
         POKEMON_SERVICE_URL = "http://127.0.0.1:8001"
         DATABASE_HOST       = "127.0.0.1"
-        DATABASE_PORT       = "5432"
+        DATABASE_PORT       = "${var.postgres_port}"
         POSTGRES_DB         = "teams"
         POSTGRES_USER       = "team_app"
         POSTGRES_PASSWORD   = var.postgres_password
+        LOG_LEVEL           = "INFO"
       }
 
       resources {

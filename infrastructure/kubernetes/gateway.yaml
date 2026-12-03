@@ -27,7 +27,7 @@ spec:
       terminationGracePeriodSeconds: 15
       containers:
         - name: gateway
-          image: ghcr.io/USUARIO/pokemon-gateway:IMAGE_TAG
+          image: ghcr.io/USUARIO/gateway:IMAGE_TAG
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

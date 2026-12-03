@@ -1,0 +1,230 @@
+name: CI/CD Pipeline
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+  push:
+    branches:
+      - main
+      - master
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  test-pokemon:
+    name: Test pokemon-service
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pokemon-service/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pokemon-service/requirements.txt -r pokemon-service/requirements-dev.txt
+
+      - name: Lint pokemon-service with Ruff
+        run: ruff check pokemon-service
+
+      - name: Run pokemon-service tests
+        env:
+          PYTHONPATH: pokemon-service
+        run: pytest -v pokemon-service/tests
+
+  test-team:
+    name: Test team-service
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: teams
+          POSTGRES_USER: team_app
+          POSTGRES_PASSWORD: ci_test_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U team_app -d teams"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: team-service/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r team-service/requirements.txt
+
+      - name: Lint team-service with Ruff
+        run: ruff check team-service
+
+      - name: Run team-service tests against PostgreSQL 16
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://team_app:ci_test_pass@127.0.0.1:5432/teams
+        run: pytest -v team-service/tests
+
+  test-gateway:
+    name: Test gateway (Nginx)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build gateway image
+        run: docker build -t gateway:ci ./gateway
+
+      - name: Render Nginx template and validate syntax
+        run: |
+          docker run --rm \
+            -e POKEMON_UPSTREAM=127.0.0.1:8001 \
+            -e TEAM_UPSTREAM=127.0.0.1:8002 \
+            --entrypoint sh \
+            gateway:ci \
+            -c '/docker-entrypoint.d/20-envsubst-on-templates.sh && nginx -t'
+
+  build-and-push:
+    name: Build & Push (${{ matrix.service }})
+    needs: [test-pokemon, test-team, test-gateway]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: pokemon-service
+            context: ./pokemon-service
+          - service: team-service
+            context: ./team-service
+          - service: gateway
+            context: ./gateway
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize GHCR image metadata
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=${OWNER_LOWER}" >> "${GITHUB_OUTPUT}"
+          echo "image=ghcr.io/${OWNER_LOWER}/${{ matrix.service }}" >> "${GITHUB_OUTPUT}"
+          echo "tag=sha-${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: ${{ github.event_name == 'push' }}
+          provenance: false
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy-k8s:
+    name: Deploy & Smoke Test (Kind)
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set image variables
+        id: vars
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_prefix=ghcr.io/${OWNER_LOWER}" >> "${GITHUB_OUTPUT}"
+          echo "image_tag=sha-${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GHCR (push)
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull published images from GHCR (push)
+        if: github.event_name == 'push'
+        run: |
+          PREFIX="${{ steps.vars.outputs.image_prefix }}"
+          TAG="${{ steps.vars.outputs.image_tag }}"
+          docker pull "${PREFIX}/pokemon-service:${TAG}"
+          docker pull "${PREFIX}/team-service:${TAG}"
+          docker pull "${PREFIX}/gateway:${TAG}"
+
+      - name: Build images locally for PR verification
+        if: github.event_name != 'push'
+        run: |
+          PREFIX="${{ steps.vars.outputs.image_prefix }}"
+          TAG="${{ steps.vars.outputs.image_tag }}"
+          docker build --provenance=false -t "${PREFIX}/pokemon-service:${TAG}" ./pokemon-service
+          docker build --provenance=false -t "${PREFIX}/team-service:${TAG}" ./team-service
+          docker build --provenance=false -t "${PREFIX}/gateway:${TAG}" ./gateway
+
+      - name: Create Kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: pokemon-ci
+          config: infrastructure/kubernetes/kind-config.yaml
+
+      - name: Load images into Kind cluster
+        run: |
+          PREFIX="${{ steps.vars.outputs.image_prefix }}"
+          TAG="${{ steps.vars.outputs.image_tag }}"
+          kind load docker-image \
+            "${PREFIX}/pokemon-service:${TAG}" \
+            "${PREFIX}/team-service:${TAG}" \
+            "${PREFIX}/gateway:${TAG}" \
+            --name pokemon-ci
+
+      - name: Deploy manifests to Kind
+        env:
+          POSTGRES_PASSWORD: ci-k8s-test-pass
+          IMAGE_PREFIX: ${{ steps.vars.outputs.image_prefix }}
+          IMAGE_TAG: ${{ steps.vars.outputs.image_tag }}
+        run: ./scripts/deploy-k8s.sh
+
+      - name: Run end-to-end smoke test
+        run: ./scripts/smoke-test.sh http://localhost:8080
+
+      - name: Collect Kubernetes diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get all,pvc -n pokemon-team-builder
+          kubectl get events -n pokemon-team-builder --sort-by=.lastTimestamp

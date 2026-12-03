@@ -18,3 +18,5 @@ htmlcov/
 !.env.example
 compose.override.yaml
 compose.override.yml
+
+docs/

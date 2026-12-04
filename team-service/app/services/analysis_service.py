@@ -149,11 +149,13 @@ class AnalysisService:
             matchups=matchups,
         )
 
-    def recommend_pokemon(self, team_id: int, opponent_identifier: str) -> TeamRecommendationResponse:
+    def recommend_pokemon(
+        self, team_id: int, opponent_identifier: str
+    ) -> TeamRecommendationResponse:
         team = self._repository.get_by_id(team_id)
         if team is None:
             raise TeamNotFoundError(f"Team {team_id} not found")
-        
+
         member_ids = [member.pokemon_id for member in team.pokemon]
         if not member_ids:
             raise EmptyTeamError(f"Team {team_id} has no Pokemon")
@@ -163,7 +165,7 @@ class AnalysisService:
         if not opponent.types:
             raise PokemonServiceBadGatewayError(f"Pokemon {opponent.id} has no types")
 
-        defending_types = [pokemon_type.strip().lower() for pokemon_type in opponent.types[:1]]
+        defending_types = [pokemon_type.strip().lower() for pokemon_type in opponent.types]
         type_relations = self._get_type_relations(defending_types)
         candidates = [
             self._recommendation_for(
@@ -177,12 +179,21 @@ class AnalysisService:
 
         return TeamRecommendationResponse(
             team_id=team_id,
-            opponent=RecommendationOpponent(id=opponent.id, name=opponent.name, types=opponent.types,),
-            recommendations=[candidate for candidate in candidates if candidate.effectiveness_multiplier == best_multiplier
+            opponent=RecommendationOpponent(
+                id=opponent.id,
+                name=opponent.name,
+                types=opponent.types,
+            ),
+            recommendations=[
+                candidate
+                for candidate in candidates
+                if candidate.effectiveness_multiplier == best_multiplier
             ],
         )
 
-    def _recommendation_for( self, pokemon: PokemonData, defending_types: list[str], type_relations: TypeRelations ) -> PokemonRecommendation:
+    def _recommendation_for(
+        self, pokemon: PokemonData, defending_types: list[str], type_relations: TypeRelations
+    ) -> PokemonRecommendation:
         if not pokemon.types:
             raise PokemonServiceBadGatewayError(f"Pokemon {pokemon.id} has no types")
 

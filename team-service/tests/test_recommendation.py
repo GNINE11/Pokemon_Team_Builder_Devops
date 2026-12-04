@@ -14,7 +14,9 @@ def _create_team(client: TestClient, *members: str) -> int:
     return team_id
 
 
-def test_recommendation_considers_both_gyarados_types(client: TestClient) -> None:
+def test_recommendation_considers_both_gyarados_types(
+    client: TestClient, fake_pokemon_client
+) -> None:
     team_id = _create_team(client, "venusaur", "aerodactyl", "charizard")
 
     response = client.get(f"/api/teams/{team_id}/recommendation", params={"opponent": "gyarados"})
@@ -33,6 +35,7 @@ def test_recommendation_considers_both_gyarados_types(client: TestClient) -> Non
             },
         ],
     }
+    assert fake_pokemon_client.type_calls == ["water", "flying"]
 
 
 def test_recommendation_against_single_type_by_id(client: TestClient, fake_pokemon_client) -> None:

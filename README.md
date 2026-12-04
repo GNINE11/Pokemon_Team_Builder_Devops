@@ -211,3 +211,4 @@ pokemon-team-builder/
 
 **Disciplina:** DevOps na Prática — UFLA
 **Projeto:** Pokémon Team Builder
+**Link di vídeo:** [Pokémon Team Builder](https://youtu.be/se_zdRryYsQ)

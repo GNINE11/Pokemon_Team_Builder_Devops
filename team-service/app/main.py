@@ -19,6 +19,7 @@ from app.database import db_manager
 from app.logging_config import configure_logging
 from app.routes.health import router as health_router
 from app.routes.teams import router as teams_router
+from app.services.analysis_service import EmptyTeamError
 from app.services.team_service import (
     DuplicatePokemonError,
     TeamFullError,
@@ -90,6 +91,17 @@ def _register_exception_handlers(application: FastAPI) -> None:
             status.HTTP_409_CONFLICT,
             "TEAM_FULL",
             "A equipe já atingiu o limite máximo de 6 Pokémon.",
+        )
+
+    @application.exception_handler(EmptyTeamError)
+    async def handle_empty_team(
+        _request: Request,
+        _exc: EmptyTeamError,
+    ) -> JSONResponse:
+        return _error_response(
+            status.HTTP_409_CONFLICT,
+            "TEAM_EMPTY",
+            "A equipe não possui integrantes para recomendar.",
         )
 
     @application.exception_handler(PokemonServiceBadGatewayError)

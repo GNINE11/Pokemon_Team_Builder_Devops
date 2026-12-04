@@ -11,8 +11,15 @@ from app.schemas.analysis import (
     TeamAnalysisResponse,
     TypeMatchupItem,
 )
-from app.schemas.pokemon import PokemonData, TypeData
+from app.schemas.pokemon import PokemonData
+from app.schemas.recommendation import (
+    PokemonRecommendation,
+    RecommendationOpponent,
+    TeamRecommendationResponse,
+)
 from app.services.team_service import TeamNotFoundError
+
+type TypeRelations = dict[str, tuple[set[str], set[str], set[str]]]
 
 ALL_POKEMON_TYPES: tuple[str, ...] = (
     "normal",
@@ -34,6 +41,10 @@ ALL_POKEMON_TYPES: tuple[str, ...] = (
     "steel",
     "fairy",
 )
+
+
+class EmptyTeamError(Exception):
+    """Raised when a recommendation has no team members to compare."""
 
 
 class AnalysisService:
@@ -69,40 +80,13 @@ class AnalysisService:
                 matchups=[],
             )
 
-        pokemon_details: list[PokemonData] = []
-        unique_types: list[str] = []
-        seen_types: set[str] = set()
-
-        for member in team.pokemon:
-            try:
-                details = self._pokemon_client.get_pokemon(member.pokemon_id)
-            except PokemonNotFoundError as exc:
-                raise PokemonServiceBadGatewayError(
-                    f"Pokemon {member.pokemon_id} could not be resolved by pokemon-service"
-                ) from exc
-            pokemon_details.append(details)
-
-            for raw_type in details.types:
-                normalized_type = raw_type.strip().lower()
-                if normalized_type not in seen_types:
-                    seen_types.add(normalized_type)
-                    unique_types.append(normalized_type)
-
-        type_relations: dict[str, tuple[set[str], set[str], set[str]]] = {}
-        for type_name in unique_types:
-            try:
-                type_data: TypeData = self._pokemon_client.get_type(type_name)
-            except PokemonNotFoundError as exc:
-                raise PokemonServiceBadGatewayError(
-                    f"Type {type_name!r} could not be resolved by pokemon-service"
-                ) from exc
-
-            relations = type_data.damage_relations
-            type_relations[type_name] = (
-                {item.strip().lower() for item in relations.double_damage_from},
-                {item.strip().lower() for item in relations.half_damage_from},
-                {item.strip().lower() for item in relations.no_damage_from},
-            )
+        pokemon_details = [self._get_member_details(member.pokemon_id) for member in team.pokemon]
+        defending_types = [
+            pokemon_type.strip().lower()
+            for details in pokemon_details
+            for pokemon_type in details.types
+        ]
+        type_relations = self._get_type_relations(defending_types)
 
         count = len(pokemon_details)
         stat_averages = StatAveragesResponse(
@@ -165,11 +149,100 @@ class AnalysisService:
             matchups=matchups,
         )
 
+    def recommend_pokemon(
+        self, team_id: int, opponent_identifier: str
+    ) -> TeamRecommendationResponse:
+        team = self._repository.get_by_id(team_id)
+        if team is None:
+            raise TeamNotFoundError(f"Team {team_id} not found")
+
+        member_ids = [member.pokemon_id for member in team.pokemon]
+        if not member_ids:
+            raise EmptyTeamError(f"Team {team_id} has no Pokemon")
+
+        self._repository.session.rollback()
+        opponent = self._pokemon_client.get_pokemon(opponent_identifier)
+        if not opponent.types:
+            raise PokemonServiceBadGatewayError(f"Pokemon {opponent.id} has no types")
+
+        defending_types = [pokemon_type.strip().lower() for pokemon_type in opponent.types]
+        type_relations = self._get_type_relations(defending_types)
+        candidates = [
+            self._recommendation_for(
+                opponent if member_id == opponent.id else self._get_member_details(member_id),
+                defending_types,
+                type_relations,
+            )
+            for member_id in sorted(member_ids)
+        ]
+        best_multiplier = max(candidate.effectiveness_multiplier for candidate in candidates)
+
+        return TeamRecommendationResponse(
+            team_id=team_id,
+            opponent=RecommendationOpponent(
+                id=opponent.id,
+                name=opponent.name,
+                types=opponent.types,
+            ),
+            recommendations=[
+                candidate
+                for candidate in candidates
+                if candidate.effectiveness_multiplier == best_multiplier
+            ],
+        )
+
+    def _recommendation_for(
+        self, pokemon: PokemonData, defending_types: list[str], type_relations: TypeRelations
+    ) -> PokemonRecommendation:
+        if not pokemon.types:
+            raise PokemonServiceBadGatewayError(f"Pokemon {pokemon.id} has no types")
+
+        attack_types = [pokemon_type.strip().lower() for pokemon_type in pokemon.types]
+        multipliers = {
+            attack_type: self._calculate_defensive_multiplier(
+                attack_type, defending_types, type_relations
+            )
+            for attack_type in attack_types
+        }
+        best_type = max(multipliers, key=multipliers.__getitem__)
+        return PokemonRecommendation(
+            pokemon_id=pokemon.id,
+            name=pokemon.name,
+            types=pokemon.types,
+            best_attack_type=best_type,
+            effectiveness_multiplier=multipliers[best_type],
+        )
+
+    def _get_member_details(self, pokemon_id: int) -> PokemonData:
+        try:
+            return self._pokemon_client.get_pokemon(pokemon_id)
+        except PokemonNotFoundError as exc:
+            raise PokemonServiceBadGatewayError(
+                f"Pokemon {pokemon_id} could not be resolved by pokemon-service"
+            ) from exc
+
+    def _get_type_relations(self, defending_types: list[str]) -> TypeRelations:
+        type_relations: TypeRelations = {}
+        for type_name in dict.fromkeys(defending_types):
+            try:
+                relations = self._pokemon_client.get_type(type_name).damage_relations
+            except PokemonNotFoundError as exc:
+                raise PokemonServiceBadGatewayError(
+                    f"Type {type_name!r} could not be resolved by pokemon-service"
+                ) from exc
+
+            type_relations[type_name] = (
+                {item.strip().lower() for item in relations.double_damage_from},
+                {item.strip().lower() for item in relations.half_damage_from},
+                {item.strip().lower() for item in relations.no_damage_from},
+            )
+        return type_relations
+
     @staticmethod
     def _calculate_defensive_multiplier(
         attacking_type: str,
         defending_types: list[str],
-        type_relations: dict[str, tuple[set[str], set[str], set[str]]],
+        type_relations: TypeRelations,
     ) -> float:
         multiplier = 1.0
         for defending_type in defending_types:

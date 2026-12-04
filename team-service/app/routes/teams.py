@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.routes.dependencies import get_analysis_service, get_team_service
 from app.schemas.analysis import TeamAnalysisResponse
-from app.schemas.recommendation import TeamRecommendationResponse
 from app.schemas.team import (
     TeamCreateRequest,
     TeamDetailResponse,
@@ -90,12 +89,3 @@ def analyze_team(
     service: Annotated[AnalysisService, Depends(get_analysis_service)],
 ) -> TeamAnalysisResponse:
     return service.analyze_team(team_id)
-
-
-@router.get("/{team_id}/recommendation", response_model=TeamRecommendationResponse)
-def recommend_pokemon(
-    team_id: int,
-    opponent: Annotated[str, Query(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9-]+$")],
-    service: Annotated[AnalysisService, Depends(get_analysis_service)],
-) -> TeamRecommendationResponse:
-    return service.recommend_pokemon(team_id, opponent)
